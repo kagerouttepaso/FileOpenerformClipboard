@@ -1,0 +1,68 @@
+# master への push と PR のたびに、ビルドとテストを行って ZIP を作る。
+# v1.2.3 の形のタグを push したときは、その ZIP を GitHub の Release に公開する。
+name: build
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: MSBuild と VSTest を使えるようにする
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          "$vs\MSBuild\Current\Bin" >> $env:GITHUB_PATH
+          "$vs\Common7\IDE\CommonExtensions\Microsoft\TestWindow" >> $env:GITHUB_PATH
+
+      - name: パッケージの復元
+        run: msbuild FileOpenerformClipboard.sln -t:Restore -p:RestorePackagesConfig=true -v:minimal
+
+      - name: ビルド
+        run: msbuild FileOpenerformClipboard.sln -t:Rebuild -p:Configuration=Release -v:minimal
+
+      - name: テスト
+        run: vstest.console FileOpenerformClipboardTests\bin\Release\FileOpenerformClipboardTests.dll
+
+      - name: ZIP を作る
+        run: |
+          $exe = 'FileOpenerFromClipboardGui\bin\Release\FileOpenerFromClipboardGui.exe'
+          $version = (Get-Item $exe).VersionInfo.FileVersion -replace '\.0$'
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "タグ $env:GITHUB_REF_NAME と exe の版 $version が違います。AssemblyInfo.cs の版を確認してください。"
+          }
+          $folder = New-Item -ItemType Directory 'artifacts\FileOpenerFromClipboard'
+          Copy-Item $exe $folder
+          $sha = $env:GITHUB_SHA.Substring(0, 7)
+          Compress-Archive $folder "artifacts\FileOpenerFromClipboard-$version-$sha.zip"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: FileOpenerFromClipboard
+          path: artifacts/*.zip
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: FileOpenerFromClipboard
+
+      - name: Release に公開する
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" *.zip --verify-tag --generate-notes --title "FileOpenerFromClipboard $GITHUB_REF_NAME"

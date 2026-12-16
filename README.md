@@ -1,6 +1,6 @@
 # FileOpenerformClipboard
 
-[![Build Status](https://dev.azure.com/gothwasawasa/FileOpenerformClipboard/_apis/build/status/github_master?branchName=master)](https://dev.azure.com/gothwasawasa/FileOpenerformClipboard/_build/latest?definitionId=6&branchName=master)
+[![build](https://github.com/kagerouttepaso/FileOpenerformClipboard/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/kagerouttepaso/FileOpenerformClipboard/actions/workflows/build.yml)
 [![FOSSA Status](https://app.fossa.io/api/projects/git%2Bgithub.com%2Fkagerouttepaso%2FFileOpenerformClipboard.svg?type=shield)](https://app.fossa.io/projects/git%2Bgithub.com%2Fkagerouttepaso%2FFileOpenerformClipboard?ref=badge_shield)
 
 ## ダウンロード
