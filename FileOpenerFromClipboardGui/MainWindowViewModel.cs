@@ -53,13 +53,13 @@ namespace FileOpenerFromClipboardGui
             Trace.WriteLine($"search {Searcher.CandidatesSize} file paths");
 
             //検索開始
-            var hitPath = Searcher.GetValidPathAsync(32);
+            var hitPaths = Searcher.GetValidPathsAsync(32);
 
             // 検索中のプログレスバー更新
             var t = Task.Run(async () =>
             {
                 var waitTime = TimeSpan.FromSeconds(1.0 / 60);
-                while (!hitPath.IsCompleted)
+                while (!hitPaths.IsCompleted)
                 {
                     Trace.WriteLine($"{Searcher.Progress:#0.0%} {Searcher.NowCount}/{Searcher.CandidatesSize} {Searcher.Hits}");
                     Progress = Searcher.Progress * 100;
@@ -71,13 +71,10 @@ namespace FileOpenerFromClipboardGui
                 Trace.WriteLine($"{Searcher.Progress:#0.0%} {Searcher.NowCount}/{Searcher.CandidatesSize} {Searcher.Hits}");
             });
 
-            await Task.WhenAll(hitPath, t);
+            await Task.WhenAll(hitPaths, t);
 
             //ヒットしていれば開く
-            var result = await hitPath;
-            if (result == null) return;
-            Trace.WriteLine($"Open {result}");
-            Process.Start(result);
+            PathOpener.Open(await hitPaths);
         }
     }
 }

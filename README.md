@@ -11,7 +11,7 @@
 
 1. リンクをコピーする
 1. アプリケーションを起動する
-1. 複数行に渡るリンク文字列を検索し、最もそれらしいリンクを規定のアプリケーションで開きます
+1. 複数行に渡るリンク文字列を検索し、最もそれらしいリンクを規定のアプリケーションで開きます(リンクが複数あれば全部開きます)
 
 ### 開けるリンクの例
 
@@ -72,6 +72,22 @@ filename.cpp
 
 -> Open `\\Localserver\folder\sub folder\sub_folder2\longlongforlder\filename.cpp`
 
+#### 複数のファイルやフォルダーもまとめて開ける
+
+リンクの先頭行(`C:` などのドライブ、`\\`、`http` で始まる行)ごとに1つずつ開きます。
+ファイルかフォルダーが1つでも見つかれば、URLは開きません。
+5件以上のときと、exeやバッチなど実行されるものがあるときは、開く前に確認します。
+
+``` text
+ex)
+\\server\folder1
+filename1.cpp
+
+\\server\folder2
+filename2.cpp
+```
+
+-> Open `\\server\folder1\filename1.cpp` and `\\server\folder2\filename2.cpp`
 
 ## License
 [![FOSSA Status](https://app.fossa.io/api/projects/git%2Bgithub.com%2Fkagerouttepaso%2FFileOpenerformClipboard.svg?type=large)](https://app.fossa.io/projects/git%2Bgithub.com%2Fkagerouttepaso%2FFileOpenerformClipboard?ref=badge_large)

@@ -16,16 +16,15 @@ namespace FileOpenerformClipboardCui
 
             Debug.WriteLine("search {0} file paths", Searcher.CandidatesSize);
 
-            var hitPath = Searcher.GetValidPathAsync();
-            while (!hitPath.IsCompleted)
+            var hitPaths = Searcher.GetValidPathsAsync();
+            while (!hitPaths.IsCompleted)
             {
                 Debug.WriteLine(Searcher.Progress.ToString("##.0%"));
                 Thread.Sleep(500);
             }
 
             //ヒットしていれば開く
-            if (hitPath.Result == null) return;
-            Process.Start(hitPath.Result);
+            PathOpener.Open(hitPaths.Result);
         }
     }
 }

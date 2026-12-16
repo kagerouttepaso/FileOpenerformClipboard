@@ -15,9 +15,15 @@ namespace FileOpenerformClipboard.Search
             .Except(Constants.ValidCharsUrlPath)
             .ToArray();
 
-        private static readonly char[] s_icPost = Constants.InvalidCharsWindowsPath
-            .Except(Constants.ValidCharsUrlPath)
+        private static readonly char[] s_icPost = s_icPre
             .Append('\\')
+            .ToArray();
+
+        /// <summary>
+        /// URLの一部として両端の/を残すときに、削除する文字
+        /// </summary>
+        private static readonly char[] s_icUrl = s_icPost
+            .Except(new[] { '/' })
             .ToArray();
 
         /// <summary>
@@ -27,93 +33,19 @@ namespace FileOpenerformClipboard.Search
         private static readonly int s_concatLineSize = 5;
 
         /// <summary>
-        /// クリップボードから受け取った文字列
+        /// ファイルパスの候補。先頭行ごとに1要素
         /// </summary>
-        private string ClipboardString
-        {
-            get => _clipboardString;
-            set
-            {
-                if (_clipboardString == value) return;
-                _clipboardString = value;
-
-                _stringElements = new Lazy<IEnumerable<string>>(() =>
-                {
-                    // 行両端の無効文字を削除するメソッド
-                    // 単純に空白だけでなく、下記のURLのような
-                    // 両側にファイルパスに使えない記号で修飾された文字も削除する
-                    // __<__URL__>
-                    string trimMethod(string str)
-                    {
-                        var t = str.Trim().TrimStart(s_icPre).TrimEnd(s_icPost);
-                        // 除去する文字がなくなるまで再帰する
-                        return t.Length == str.Length ?
-                                   t :
-                                   trimMethod(t);
-                    }
-
-                    return _clipboardString
-                        //改行コード変更後
-                        .Replace("\r\n", "\n")
-                        .Replace("\r", "\n")
-                        .Split('\n')
-                        //各行の装飾を削除
-                        .Select(x => trimMethod(x))
-                        //空行を削除
-                        .Where(x => !string.IsNullOrWhiteSpace(x))
-                        .ToArray();
-                });
-
-                _searchStringList = new Lazy<IEnumerable<IEnumerable<string>>>(() =>
-                {
-                    var indexs = StringElements
-                        .Select((row, index) => (index, row))
-                        .Where(x => x.row.IsUrl() || x.row.IsFilePath()) // 少なくとも連結する行先頭はフォーマットが正しいはず
-                        .Select(x => x.index)
-                        .ToArray();
-
-                    // フォーマットの正しい行から5行分ずつ文字列を取り出す
-                    return indexs.Select(i => StringElements.Skip(i).Take(s_concatLineSize));
-                });
-
-                _canditatesSize = null;
-            }
-        }
-
-        private string _clipboardString = default(string);
+        private readonly Lazy<string[][]> _filePathCandidates;
 
         /// <summary>
-        /// いい感じに整形した行コレクション
+        /// URLの候補。先頭行ごとに1要素
         /// </summary>
-        private IEnumerable<string> StringElements => _stringElements.Value;
-
-        private Lazy<IEnumerable<string>> _stringElements;
-
-        /// <summary>
-        /// 検索用の行コレクションのコレクション
-        /// </summary>
-        private IEnumerable<IEnumerable<string>> SearchStringList => _searchStringList.Value;
-
-        private Lazy<IEnumerable<IEnumerable<string>>> _searchStringList;
+        private readonly Lazy<string[][]> _urlCandidates;
 
         /// <summary>
         /// 候補数
         /// </summary>
-        public long CandidatesSize
-        {
-            get
-            {
-                if (!_canditatesSize.HasValue)
-                {
-                    _canditatesSize = SearchStringList
-                        .SelectMany(x => x.FilePathBuilder())
-                        .LongCount();
-                }
-                return _canditatesSize.Value;
-            }
-        }
-
-        private long? _canditatesSize = null;
+        public long CandidatesSize => _filePathCandidates.Value.Concat(_urlCandidates.Value).Sum(x => x.LongLength);
 
         /// <summary>
         /// 進捗
@@ -143,69 +75,168 @@ namespace FileOpenerformClipboard.Search
         /// <param name="clipboardString"></param>
         public Searcher(string clipboardString)
         {
-            this.ClipboardString = clipboardString;
+            var rows = new Lazy<Row[]>(() => ParseRows(clipboardString));
+
+            _filePathCandidates = new Lazy<string[][]>(() =>
+                SplitBlocks(rows.Value, x => x.IsFilePath, x => !x.IsHead)
+                    .Select(block => block.Select(x => x.Text).FilePathBuilder().ToArray())
+                    .ToArray());
+
+            _urlCandidates = new Lazy<string[][]>(() =>
+                // 折り返されたURLの途中に空行は入らないので、空行でも区切る
+                SplitBlocks(rows.Value, x => x.IsUrl, x => !x.IsHead && !x.IsAfterBlank)
+                    .Select(block => BuildUrls(block.Select(x => x.UrlText))
+                        .Concat(BuildUrls(block.Select(x => x.Text)))
+                        .Distinct()
+                        .ToArray())
+                    .ToArray());
         }
 
         /// <summary>
         /// 有効なパス検索
+        /// ファイルかフォルダーが1つでもあればそれだけを返し、1つもなければURLを返す
         /// </summary>
-        /// <returns>最も文字数の多い有効なパス</returns>
-        public async Task<string> GetValidPathAsync(int? parallelCount = null)
+        /// <returns>先頭行ごとに最も文字数の多い有効なパス(書かれた順、重複なし)</returns>
+        public async Task<IReadOnlyList<string>> GetValidPathsAsync(int? parallelCount = null)
         {
             _hits = 0;
             _nowCount = 0;
-            bool isValid(string filename)
-            {
-                Interlocked.Increment(ref _nowCount);
-                Thread.Sleep(10);
-
-                if (Directory.Exists(filename) || File.Exists(filename))
-                {
-                    Interlocked.Increment(ref _hits);
-                    Debug.WriteLine(filename);
-                    return true;
-                }
-                else if (filename.IsUrl())
-                {
-                    Interlocked.Increment(ref _hits);
-                    Debug.WriteLine(filename);
-                    return true;
-                }
-                else
-                {
-                    return false;
-                }
-            }
 
             return await Task.Run(() =>
             {
                 Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
 
-                string _hitName = null;
-                Parallel.ForEach(
-                    source: SearchStringList
-                        .SelectMany(x => x.FilePathBuilder())
-                        // 最も長いパスを返す
-                        .OrderByDescending(x => x.Length),
-                    parallelOptions: new ParallelOptions() {
-                        MaxDegreeOfParallelism = parallelCount ?? -1,
-                    },
-                    body: filename =>
-                    {
-                        if ((_hitName?.Length ?? 0) >= filename.Length) { return; }
-                        if (!isValid(filename)) { return; }
+                var paths = SearchLongest(_filePathCandidates.Value, x => Directory.Exists(x) || File.Exists(x), parallelCount)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+                if (paths.Length > 0) { return paths; }
 
-                        // Lock Free Update
-                        string baseValue;
-                        do
-                        {
-                            baseValue = _hitName;
-                            if ((baseValue?.Length ?? 0) >= filename.Length) { return; }
-                        } while (baseValue != Interlocked.CompareExchange(ref _hitName, filename, baseValue));
-                    });
-                return _hitName;
+                return SearchLongest(_urlCandidates.Value, x => x.IsUrl(), parallelCount)
+                    .Distinct()
+                    .ToArray();
             })
             .ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// 先頭行ごとに、最も長い有効な候補を1つずつ探す
+        /// </summary>
+        private IEnumerable<string> SearchLongest(string[][] candidates, Func<string, bool> isValid, int? parallelCount)
+        {
+            var hitNames = new string[candidates.Length];
+            Parallel.ForEach(
+                source: candidates
+                    .SelectMany((names, index) => names.Select(name => (index, name)))
+                    // 長い候補から調べる
+                    .OrderByDescending(x => x.name.Length),
+                parallelOptions: new ParallelOptions()
+                {
+                    MaxDegreeOfParallelism = parallelCount ?? -1,
+                },
+                body: x =>
+                {
+                    ref var hitName = ref hitNames[x.index];
+                    if ((hitName?.Length ?? 0) >= x.name.Length) { return; }
+
+                    Interlocked.Increment(ref _nowCount);
+                    Thread.Sleep(10);
+                    if (!isValid(x.name)) { return; }
+
+                    Interlocked.Increment(ref _hits);
+                    Debug.WriteLine(x.name);
+
+                    // Lock Free Update
+                    string baseValue;
+                    do
+                    {
+                        baseValue = hitName;
+                        if ((baseValue?.Length ?? 0) >= x.name.Length) { return; }
+                    } while (baseValue != Interlocked.CompareExchange(ref hitName, x.name, baseValue));
+                });
+
+            return hitNames.Where(x => x != null);
+        }
+
+        /// <summary>
+        /// 先頭行と、それに続く行を、最大5行ずつ取り出す
+        /// </summary>
+        private static IEnumerable<Row[]> SplitBlocks(Row[] rows, Func<Row, bool> isHead, Func<Row, bool> isContinued)
+            => Enumerable.Range(0, rows.Length)
+                .Where(i => isHead(rows[i]))
+                .Select(i => rows
+                    .Skip(i + 1)
+                    .Take(s_concatLineSize - 1)
+                    .TakeWhile(isContinued)
+                    .Prepend(rows[i])
+                    .ToArray());
+
+        /// <summary>
+        /// URLに空白や\は使えないので、そのままつなげるだけ
+        /// </summary>
+        private static IEnumerable<string> BuildUrls(IEnumerable<string> rows) => rows.JointTailStrings(new[] { "" });
+
+        private static Row[] ParseRows(string clipboardString)
+        {
+            var rows = new List<Row>();
+            var isAfterBlank = false;
+            foreach (var line in clipboardString.Replace("\r\n", "\n").Replace("\r", "\n").Split('\n'))
+            {
+                var text = TrimDecoration(line, s_icPre, s_icPost);
+                if (text.Length == 0)
+                {
+                    isAfterBlank = true;
+                    continue;
+                }
+                rows.Add(new Row(text, TrimDecoration(line, s_icUrl, s_icUrl), isAfterBlank));
+                isAfterBlank = false;
+            }
+            return rows.ToArray();
+        }
+
+        /// <summary>
+        /// 行両端の無効文字を削除する
+        /// 単純に空白だけでなく、下記のURLのような
+        /// 両側にファイルパスに使えない記号で修飾された文字も削除する
+        /// __&lt;__URL__&gt;
+        /// </summary>
+        private static string TrimDecoration(string str, char[] pre, char[] post)
+        {
+            var t = str.Trim().TrimStart(pre).TrimEnd(post);
+            // 除去する文字がなくなるまで再帰する
+            return t.Length == str.Length ? t : TrimDecoration(t, pre, post);
+        }
+
+        /// <summary>
+        /// 装飾を削除した行
+        /// </summary>
+        private class Row
+        {
+            public Row(string text, string urlText, bool isAfterBlank)
+            {
+                Text = text;
+                UrlText = urlText;
+                IsAfterBlank = isAfterBlank;
+                IsFilePath = text.IsFilePath();
+                IsUrl = text.IsUrl();
+            }
+
+            public string Text { get; }
+
+            /// <summary>
+            /// 両端の/を残した文字列
+            /// </summary>
+            public string UrlText { get; }
+
+            /// <summary>
+            /// 直前が空行か
+            /// </summary>
+            public bool IsAfterBlank { get; }
+
+            public bool IsFilePath { get; }
+
+            public bool IsUrl { get; }
+
+            public bool IsHead => IsFilePath || IsUrl;
         }
     }
 }

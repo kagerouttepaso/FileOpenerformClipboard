@@ -57,6 +57,7 @@
   </Choose>
   <ItemGroup>
     <Compile Include="Helper\ExtentionsTests.cs" />
+    <Compile Include="Search\SearcherTests.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <ItemGroup>
